@@ -1,11 +1,14 @@
 """The only module other projects should import.
 
-`check_data` runs the three checks on Gaia data that is already at hand and uses no network.
+`check_star` fetches a star from the archives and checks it. `check_data` runs the same checks on
+Gaia data that is already at hand and uses no network.
 """
 
 from collections.abc import Iterable
+from pathlib import Path
 
-from lesath import neighbour, orbit, rules, swing
+from lesath import gaia, neighbour, orbit, rules, swing
+from lesath.gaia import ArchiveError
 from lesath.rules import GAIA_RELEASE, RULES_VERSION
 from lesath.types import (
     Answer,
@@ -16,6 +19,8 @@ from lesath.types import (
     LightCurve,
     Neighbour,
     Orbit,
+    ProgressCallback,
+    ProgressEvent,
     StarData,
     StarResult,
     Velocities,
@@ -25,6 +30,7 @@ __all__ = [
     "GAIA_RELEASE",
     "RULES_VERSION",
     "Answer",
+    "ArchiveError",
     "Candidate",
     "CandidateResult",
     "CheckResult",
@@ -32,11 +38,38 @@ __all__ = [
     "LightCurve",
     "Neighbour",
     "Orbit",
+    "ProgressCallback",
+    "ProgressEvent",
     "StarData",
     "StarResult",
     "Velocities",
     "check_data",
+    "check_star",
 ]
+
+
+def check_star(
+    tic_id: int,
+    candidates: Iterable[Candidate],
+    *,
+    cache_dir: Path | str | None = None,
+    progress: ProgressCallback | None = None,
+) -> StarResult:
+    """Fetch one star from the TIC and Gaia archives and run the three checks on its candidates.
+
+    Takes a minute or two unless the star is in `cache_dir`. `progress` is called from this thread,
+    at least every few seconds while downloading, and may raise to cancel.
+
+    Raises ArchiveError when an archive does not answer. That is an error to retry, never a result.
+    """
+    candidates = tuple(candidates)
+    data = gaia.fetch(tic_id, candidates, cache_dir, progress)
+    if progress is not None:
+        progress(ProgressEvent("checking", "Checking the candidates"))
+    result = check_data(data, candidates)
+    if progress is not None:
+        progress(ProgressEvent("done", f"Checked {len(candidates)} candidate(s)"))
+    return result
 
 
 def check_data(data: StarData, candidates: Iterable[Candidate]) -> StarResult:

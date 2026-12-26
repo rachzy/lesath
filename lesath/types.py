@@ -1,7 +1,7 @@
 """What goes into the checks and what comes out."""
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -118,3 +118,15 @@ class StarResult:
     gaia_release: str
     rules_version: str
     candidates: tuple[CandidateResult, ...]
+
+
+@dataclass(frozen=True)
+class ProgressEvent:
+    """One step of progress through a check, shaped like Shaula's."""
+
+    stage: str  # downloading, checking or done
+    message: str
+    fraction: float | None = None  # of the current message, not of the whole check
+
+
+ProgressCallback = Callable[[ProgressEvent], None]
