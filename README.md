@@ -24,10 +24,8 @@ See [docs/validation.md](docs/validation.md).
 
 ## Use
 
-Only the offline part exists so far: you bring the Gaia data. A client that fetches it comes next.
-
 ```python
-from lesath.api import Candidate, StarData, check_data
+from lesath.api import ArchiveError, Candidate, check_star
 
 candidate = Candidate(
     period_days=4.95912,
@@ -37,11 +35,16 @@ candidate = Candidate(
     period_error=0.00016,  # days, None if unknown
     t0_error=None,
 )
-result = check_data(StarData(star="TIC291555748", target=..., velocities=...), [candidate])
+result = check_star(291555748, [candidate], cache_dir="cache")  # TIC number
 result.candidates[0].answer, result.candidates[0].swing.reason
 ```
 
-`lesath.match` finds the target and its neighbours in a Gaia table, and `lesath.tables` reads the archive's CSV files.
+The first check of a star downloads its files, which takes a minute or two; `progress=` reports how far it is. With
+`cache_dir` the files are kept, and never expire because Gaia DR4 is a fixed release. When an archive does not answer,
+`check_star` raises `ArchiveError`: try again later, it says nothing about the star.
+
+The star's position and TESS brightness come from the TIC catalogue. Requests carry only star ids and positions.
+`check_data` runs the same checks on data you already have, without a network.
 
 ## Develop
 
