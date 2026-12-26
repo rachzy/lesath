@@ -40,13 +40,19 @@ def test_the_wrong_amount_of_dimming_does_not_warn(dip):
     [
         {"period_error": None},
         {"t0_error": None},
-        {"t0_error": 0.026},  # 0.156 of the dip duration
+        {"t0_error": 0.0084},  # 0.0504 of the dip duration
     ],
 )
 def test_an_inexact_clock_turns_nothing_found_into_not_enough_data(errors):
     r = neighbour.check(replace(EXACT, **errors), [NEAR], {1: light_curve(0.0)})
     assert r.answer is Answer.NOT_ENOUGH_DATA
     assert "timing" in r.reason
+
+
+def test_a_clock_just_inside_the_limit_can_clear_the_neighbours():
+    exact = replace(EXACT, period_error=0.0, t0_error=0.0083)  # 0.0498 of the dip duration
+    r = neighbour.check(exact, [NEAR], {1: light_curve(0.0)})
+    assert r.answer is Answer.NOTHING_FOUND
 
 
 def test_period_error_adds_up_over_the_years():

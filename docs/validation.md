@@ -1,6 +1,7 @@
 # How the checks were tested
 
-Rules version 1. Reproduce with `scripts/replay.py`, which needs the saved experiment files (not in this repository).
+Rules version 2. It differs from version 1 only in the timing limit for "nothing found" in the neighbour check (0.05 of a
+dip instead of 0.15, chosen from the last section below), which never changes a warning. Reproduce with `scripts/replay.py`, which needs the saved experiment files (not in this repository).
 
 ## Same answers as the experiment (2026-12-26)
 
@@ -41,9 +42,9 @@ neighbour could be the culprit.
 | Typical error | Still caught, dip time wrong | Still caught, period wrong |
 | --- | --- | --- |
 | 0 | 100% | 100% |
-| 0.05 | 91% | 90% |
+| **0.05** (the limit for "nothing found") | 91% | 90% |
 | 0.10 | 84% | 79% |
-| **0.15** (the limit for "nothing found") | 76% | 75% |
+| 0.15 | 76% | 75% |
 | 0.20 | 70% | 69% |
 | 0.30 | 58% | 59% |
 | 0.50 | 42% | 48% |

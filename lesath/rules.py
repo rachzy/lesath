@@ -4,7 +4,7 @@ The limits of the three checks were frozen before the fair test of 2026-12-26 an
 unchanged. Changing any of them needs a new RULES_VERSION and a new fair test on unused stars.
 """
 
-RULES_VERSION = "1"
+RULES_VERSION = "2"
 GAIA_RELEASE = "Gaia DR4"
 
 # A companion heavier than this many Jupiter masses is not a planet.
@@ -53,7 +53,8 @@ DIM_MIN_RATIO = 0.4  # measured dimming over needed dimming
 DIM_MAX_RATIO = 2
 
 # Not part of the fair test: only decides between "nothing found" and "not enough data" in check C.
-MAX_CLOCK_ERROR = 0.15  # in dip durations
+# Version 1 had 0.15, where a quarter of the known culprits would have been missed.
+MAX_CLOCK_ERROR = 0.05  # in dip durations
 
 
 def min_companion_swing(period_days: float) -> float:
