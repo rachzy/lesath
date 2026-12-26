@@ -59,3 +59,12 @@ neighbour could be the culprit.
 | More than 1.5 | 79 of 6230 (1.3%), from 14 neighbours |
 
 So a clock that is wrong by more than about half a dip can cause a false warning, though rarely.
+
+## Fetched live from the archives (2026-12-26)
+
+The ten stars of `lesath/tests/fixtures`, fetched fresh with `scripts/live_check.py`: all ten give the same answers as the
+experiment, and the 30 files of single visits are identical to the saved ones. Each star took 37 to 105 seconds, typically 80,
+with two stars at a time and two requests at once for each. From saved files, all ten together take under a second.
+
+An archive that is down, a web page instead of data, an empty file, a faint star, two possible targets, no neighbours and an
+unknown timing uncertainty are covered by the automatic tests, against a stand-in archive on the same computer.
