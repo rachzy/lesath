@@ -1,0 +1,60 @@
+# How the checks were tested
+
+Rules version 1. Reproduce with `scripts/replay.py`, which needs the saved experiment files (not in this repository).
+
+## Same answers as the experiment (2026-12-26)
+
+200 stars whose Gaia speeds and neighbour brightness played no part in setting the limits. Lesath finds each target from
+its position and gives the same answer as the experiment on every star and check.
+
+| | Impostor stars (80) | Planet stars (120) |
+| --- | --- | --- |
+| Matching orbit | 9 | 0 |
+| Star swing | 10 | 0 |
+| Guilty neighbour | 10 | 0 |
+| Any | 22 | 0 |
+
+118 of the planet stars were not new to the matching-orbit check. Only 40 planet stars had a neighbour Gaia saw during a dip.
+
+One difference in the inputs, not in any answer: the experiment used a neighbour of TIC71854745 at 43.95 arcsec, beyond
+its own limit of 42, because the searches of two stars overlapped. Lesath leaves it out.
+
+## Periods and dip times measured by Shaula
+
+631 candidates on training stars, so the limits had seen these stars. All answers match the experiment. On the stars Fang flags:
+
+| | Published values | Shaula's values |
+| --- | --- | --- |
+| Impostor stars warned on | 17 of 28 | 14 of 28 |
+| Planet stars warned on | 0 of 237 | 0 of 237 |
+| Planet stars the swing check could test | 220 | 220 |
+| Planet stars the neighbour check could test | 48 | 53 |
+
+Seven more stars are labelled planets but are known heavy companions. They are counted apart, with 5 warnings.
+These candidates came without timing uncertainties, so the neighbour check never says "nothing found" on them when a
+neighbour could be the culprit.
+
+## A wrong clock, on purpose (neighbour check only)
+
+15 known guilty neighbours. The error is drawn at random; its typical size is given in dip durations, on the Gaia visits used.
+
+| Typical error | Still caught, dip time wrong | Still caught, period wrong |
+| --- | --- | --- |
+| 0 | 100% | 100% |
+| 0.05 | 91% | 90% |
+| 0.10 | 84% | 79% |
+| **0.15** (the limit for "nothing found") | 76% | 75% |
+| 0.20 | 70% | 69% |
+| 0.30 | 58% | 59% |
+| 0.50 | 42% | 48% |
+| 1.00 | 25% | 32% |
+
+107 candidates on planet stars, dip time moved 100 times each:
+
+| Moved by, in dip durations | False warnings |
+| --- | --- |
+| Up to 0.5 | 0 of 8030 |
+| 0.5 to 1.5 | 39 of 7023 (0.6%), from 2 neighbours |
+| More than 1.5 | 79 of 6230 (1.3%), from 14 neighbours |
+
+So a clock that is wrong by more than about half a dip can cause a false warning, though rarely.
