@@ -17,6 +17,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
+from blind import refuse_blind_stars
 from lesath import neighbour, rules
 from lesath.api import Answer, Candidate, GaiaSource, Neighbour, StarData, check_data
 from lesath.match import find_target, neighbours_of
@@ -26,6 +27,7 @@ REPORTS = Path(sys.argv[1])
 FRESH, EXPLORE, CLOCK, RC = (
     REPORTS / f"{n}-20261226" for n in ("gaia-fresh", "gaia-explore", "gaia-clock", "rc")
 )
+BLIND = (RC / "shaula/data/targets/holdout_stars.csv", RC / "shaula/data/stars/cross_ids.csv")
 WARN, NOTHING = Answer.WARNING, Answer.NOTHING_FOUND
 CHECKS = ("orbit", "swing", "neighbour")
 # Planets in the training labels that are known to be heavy companions; counted apart.
@@ -33,16 +35,6 @@ HEAVY = {
     f"TOI-{n}.01"
     for n in (148, 2119, 2155, 2336, 2543, 3755, 5882, 1406, 1779, 1994, 2844, 4701, 5090)
 } | {"TOI-6508.01", "TOI-6884.01"}
-
-
-def refuse_blind_stars(stars) -> None:
-    blind = set(pd.read_csv(RC / "shaula/data/targets/holdout_stars.csv").star)
-    for x in pd.read_csv(RC / "shaula/data/stars/cross_ids.csv", dtype=str).itertuples():
-        ids = {x.star, f"TIC{x.tic_id}", f"KIC{x.kic_id}"} - {"TICnan", "KICnan"}
-        if ids & blind:
-            blind |= ids
-    if blind & set(stars):
-        raise SystemExit("blind stars in the input")
 
 
 def saved(kind: str, source_id: int) -> str | None:
@@ -97,7 +89,7 @@ def fair_star(rows: pd.DataFrame) -> list[dict]:
 def fair(pool) -> None:
     print("== Test 1: the fair test, 200 stars")
     sample = pd.read_csv(FRESH / "sample2.csv", dtype={"toi": str})
-    refuse_blind_stars(sample.star)
+    refuse_blind_stars(sample.star, *BLIND)
     got = pool.map(fair_star, [g for _, g in sample.groupby("star")], chunksize=4)
     got = pd.DataFrame([r for rows in got for r in rows])
     want = pd.read_csv(FRESH / "scored.csv", dtype={"toi": str})
@@ -139,7 +131,7 @@ def fair(pool) -> None:
 
 def training_rows() -> pd.DataFrame:
     rows = pd.read_csv(CLOCK / "clock.csv")
-    refuse_blind_stars(rows.star)
+    refuse_blind_stars(rows.star, *BLIND)
     names = ["star_id", "matched_target", "period_days", "dr4_source_id", "depth_mean_per_transit"]
     ids = pd.read_csv(EXPLORE / "final_rows.csv", usecols=names, dtype={"dr4_source_id": "Int64"})
     rows = rows.merge(

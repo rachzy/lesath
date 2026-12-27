@@ -1,9 +1,10 @@
 """Cut a few stars of the fair test down to a small test fixture.
 
-usage: make_fixtures.py FAIR_TEST_DIR BLIND_LIST
+usage: make_fixtures.py FAIR_TEST_DIR BLIND_LIST CROSS_IDS
 
 Everything written is public: Gaia DR4 values and the TESS TOI table. Values are copied as text, so
-no number is rounded. Refuses any star on the blind list.
+no number is rounded. Refuses any star on the blind list, under
+any of its ids in CROSS_IDS (Shaula's cross_ids.csv).
 """
 
 import csv
@@ -12,6 +13,7 @@ import sys
 from pathlib import Path
 
 import pandas as pd
+from blind import refuse_blind_stars
 from lesath import match, rules
 
 STARS = (
@@ -50,7 +52,7 @@ def trim(source: Path, target: Path, columns: tuple[str, ...]) -> None:
 
 
 def main() -> None:
-    src, blind = Path(sys.argv[1]), set(pd.read_csv(sys.argv[2]).star)
+    src, blind_list, cross_ids = map(Path, sys.argv[1:])
     text = {"dtype": str, "keep_default_na": False}
     sample = pd.read_csv(src / "sample2.csv", **text)
     scored = pd.read_csv(src / "scored.csv", dtype={"toi": str})
@@ -59,8 +61,7 @@ def main() -> None:
     quiet = scored[(scored.kind == "planet") & (scored.n >= rules.MIN_VELOCITY_VISITS)]
     quiet = quiet[(quiet.ntest > 0) & ~quiet.duplicated("star", keep=False)]
     stars = [*STARS, *quiet.star.head(QUIET_PLANETS)]
-    if blind & set(stars):
-        raise SystemExit("a fixture star is on the blind list")
+    refuse_blind_stars(stars, blind_list, cross_ids)
     sample = sample[sample.star.isin(stars)]
     cone = pd.read_csv(src / "cone.csv", **text)
     keep = pd.Series(False, index=cone.index)
