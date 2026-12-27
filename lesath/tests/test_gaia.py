@@ -431,3 +431,31 @@ def test_a_saved_field_around_another_place_is_fetched_again(archive, tmp_path):
     saved.write_text("".join([header, *rows[:-1], ",".join(cells)]))
     assert run(SWINGING, cache_dir=tmp_path) == want
     assert saved.read_text() == good
+
+
+# Cases of the second review
+
+
+def test_a_field_saved_around_a_slightly_different_position_is_not_used(archive, tmp_path):
+    """2 arcsec off, the culprit leaves the field and another star enters: the count is the same."""
+    want = run(CULPRIT)
+    culprit = want.candidates[0].neighbour.numbers["gaia_source_id"]
+    x = pd.read_csv(HERE / "candidates.csv").set_index("star").loc[f"TIC{CULPRIT}"]
+    d = pd.read_csv(HERE / "field.csv", dtype=str).set_index("source_id")
+    east = 1 / 3600 / math.cos(math.radians(x.dec))
+    d.loc[culprit, ["ra", "dec"]] = [str(x.ra + 41.5 * east), str(x.dec)]
+    other = d.loc[[culprit]].rename(index={culprit: "1111111111111111111"})
+    other[["ra", "phot_g_mean_mag"]] = [str(x.ra - 43.8 * east), "20.5"]
+    target = d.loc[[str(want.gaia_source_id), culprit]]
+    archive.tables["field"] = pd.concat([target, other]).to_csv()
+    assert run(CULPRIT).candidates[0].neighbour.answer is Answer.WARNING
+
+    row = {"ID": CULPRIT, "RA_orig": x.ra - 2 * east, "Dec_orig": x.dec, "Tmag": x.st_tmag}
+    archive.replies["tic"] = [(200, json.dumps({"status": "COMPLETE", "data": [row]}))]
+    assert run(CULPRIT, cache_dir=tmp_path).candidates[0].neighbour.answer is Answer.NOTHING_FOUND
+    archive.replies.clear()
+    (tmp_path / f"tic/{CULPRIT}.json").unlink()
+    # The name such files had before the position was part of it.
+    for p in (tmp_path / f"gaia-dr4/field-{gaia.FIELD_ARCSEC}").iterdir():
+        p.with_name(f"{CULPRIT}{p.suffix}").write_text(p.read_text())
+    assert run(CULPRIT, cache_dir=tmp_path).candidates[0].neighbour.answer is Answer.WARNING

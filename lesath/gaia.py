@@ -208,9 +208,10 @@ class _Session:
         return read(text) if text else None
 
     def field(self, tic_id: int, ra: float, dec: float) -> str:
-        circle = f"CIRCLE({ra:.6f},{dec:.6f},{FIELD_ARCSEC / 3600:.6f})"
+        place = f"{ra:.6f},{dec:.6f}"
+        circle = f"CIRCLE({place},{FIELD_ARCSEC / 3600:.6f})"
         return self._counted_table(
-            f"gaia-dr4/field-{FIELD_ARCSEC}/{tic_id}",
+            f"gaia-dr4/field-{FIELD_ARCSEC}/{tic_id}_{place}",  # a field of another place is no use
             "source_id,ra,dec,phot_g_mean_mag,external_apparent_grvs",
             f"gaiadr4.gaia_source WHERE 1=CONTAINS(POINT(ra,dec),{circle})",
             lambda text: check_field(text, ra, dec, FIELD_ARCSEC + 1),  # the archive rounds a bit
