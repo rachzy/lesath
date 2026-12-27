@@ -40,8 +40,9 @@ result.candidates[0].answer, result.candidates[0].swing.reason
 ```
 
 The first check of a star downloads its files, which takes a minute or two; `progress=` reports how far it is. With
-`cache_dir` the files are kept, and never expire because Gaia DR4 is a fixed release. When an archive does not answer,
-`check_star` raises `ArchiveError`: try again later, it says nothing about the star.
+`cache_dir` the files are kept, and never expire because Gaia DR4 is a fixed release. When an archive does not answer, or
+sends a damaged or empty file where Gaia lists data, `check_star` raises `ArchiveError`: try again later, it says nothing
+about the star. A damaged saved file is fetched again.
 
 The star's position and TESS brightness come from the TIC catalogue. Requests carry only star ids and positions.
 `check_data` runs the same checks on data you already have, without a network.

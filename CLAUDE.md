@@ -12,6 +12,7 @@ and "nothing found" is never evidence for a planet.
 - `lesath/match.py` - finds the target and its neighbours; `lesath/tables.py` - reads the archive's CSV files
 - `lesath/tests/` - tests; `fixtures/` is written by `scripts/make_fixtures.py`
 - `lesath/tests/fake_archive.py` - a local HTTP stand-in for the archives; the tests never use the network
+- `scripts/blind.py` - refuses blind stars under any of their ids
 - `scripts/live_check.py` - fetches the fixture stars live and compares (about 5 minutes)
 - `scripts/replay.py` - repeats the experiments of 2026-12-26 on the saved files; results in `docs/validation.md`
 
@@ -22,8 +23,12 @@ and "nothing found" is never evidence for a planet.
 - **Gaia ids have 19 digits.** Integers in Python, strings in JSON, never through a decimal column.
 - **Times are full Julian dates (BJD).** Never move `t0` to another dip: the time since it sets the allowed drift.
 - **Positions come from the TIC's `RA_orig`/`Dec_orig`** (epoch 2015.5). Its `ra`/`dec` are for the year 2000 and miss
-  fast-moving stars by up to 25 arcsec.
-- **An archive failure is `ArchiveError`**, never an answer. Empty replies are asked twice and never cached.
+  fast-moving stars by up to 25 arcsec. It is used only after moving it to 2015.5 by the star's drift.
+- **An archive failure is `ArchiveError`**, never an answer. Every file is checked when downloaded and when read from the
+  cache: whole rows, the right star, no missing values. A bad saved file is fetched again.
+  Saved fields carry their position in the name.
+- **Empty is only an answer when Gaia says so.** Tables must have as many rows as `COUNT(*)`. `gaiadr4.all_source_flags`
+  says which stars have files; its `has_epoch_rv` is wrong for faint stars and for stars seen double on every visit.
 - **Blind stars stay out** of tests, fixtures and live trials, under any ID (Shaula's `holdout_stars.csv`).
 - Requests to the archive carry only star ids, positions and a generic client name.
 

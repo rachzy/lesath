@@ -5,6 +5,7 @@ releases, so saved replies never expire.
 """
 
 import json
+import math
 import os
 import tempfile
 import threading
@@ -20,7 +21,19 @@ from urllib.request import Request, urlopen
 from lesath import rules
 from lesath.match import find_target, neighbours_of
 from lesath.neighbour import needed_dimming
-from lesath.tables import read_brightness, read_field, read_orbits, read_velocities
+from lesath.tables import (
+    check_brightness,
+    check_field,
+    check_orbits,
+    check_velocities,
+    count_rows,
+    read_brightness,
+    read_count,
+    read_field,
+    read_flags,
+    read_orbits,
+    read_velocities,
+)
 from lesath.types import Candidate, Neighbour, ProgressCallback, ProgressEvent, StarData
 
 # The archive's synchronous endpoint gets overloaded, so table queries run as jobs.
@@ -59,7 +72,9 @@ def fetch(
     with _Session(cache_dir, progress) as s:
         place = s.wait({"tic": s.start(s.tic, tic_id)}, "Looking up the star")["tic"]
         if place is None:
-            return StarData(star, None, "the TIC catalogue has no position and brightness for it")
+            return StarData(
+                star, None, "the TIC catalogue has no usable position or brightness for it"
+            )
         ra, dec, tess_mag = place
 
         text = s.wait({"f": s.start(s.field, tic_id, ra, dec)}, "Finding the star in Gaia")["f"]
@@ -69,12 +84,19 @@ def fetch(
             return StarData(star, None, problem)
 
         near = neighbours_of(target, ra, dec, field)
+        bright = target.grvs_mag <= rules.MAX_VELOCITY_GRVS
+        suspects = [n.source_id for n in near if _could_fake_any(n, candidates)]
         jobs = {"orbits": s.start(s.orbits, target.source_id)}
-        if target.grvs_mag <= rules.MAX_VELOCITY_GRVS:
+        available = {}
+        if bright or suspects:
+            ids = [target.source_id, *(n.source_id for n in near)]
+            flags = s.wait({"f": s.start(s.flags, ids)}, "Asking which files Gaia has")["f"]
+            available = read_flags(flags, ids)
+        if bright and available[target.source_id].velocities:
             jobs["velocities"] = s.start(s.velocities, target.source_id)
-        for n in near:
-            if _could_fake_any(n, candidates):
-                jobs[n.source_id] = s.start(s.brightness, n.source_id)
+        for i in suspects:
+            if available[i].brightness:
+                jobs[i] = s.start(s.brightness, i)
         got = s.wait(jobs, "Downloading Gaia files")
 
     return StarData(
@@ -89,6 +111,26 @@ def fetch(
 
 def _could_fake_any(n: Neighbour, candidates: Sequence[Candidate]) -> bool:
     return any(c.depth and needed_dimming(c.depth, n.delta_mag) < 1 for c in candidates)
+
+
+def _position_2015(x: dict) -> tuple[float | None, float | None]:
+    """Right ascension and declination from a row of the TIC, for 2015.5 like Gaia's.
+
+    The original position is for 2015.5 for nearly all stars. The main one is for the year 2000,
+    which puts fast-moving stars up to 25 arcsec off, so it needs the star's drift since then.
+    """
+    ra, dec = x["RA_orig"], x["Dec_orig"]
+    if None not in (ra, dec):
+        return ra, dec
+    ra, dec, drift_ra, drift_dec = (x[c] for c in ("ra", "dec", "pmRA", "pmDEC"))
+    if None in (ra, dec, drift_ra, drift_dec):
+        return None, None
+    degrees = 15.5 / 3.6e6  # 15.5 years of drift, from milliarcseconds
+    ra = (ra + drift_ra * degrees / math.cos(math.radians(dec))) % 360
+    dec += drift_dec * degrees
+    if abs(dec) > 90:  # over the pole, too rare to work out
+        return None, None
+    return ra, dec
 
 
 class _Session:
@@ -133,15 +175,26 @@ class _Session:
     def tic(self, tic_id: int) -> tuple[float, float, float] | None:
         """Right ascension, declination and TESS brightness.
 
-        The position is the catalogue's original one (2015.5 for nearly all stars). Its main
-        position is for the year 2000, which puts fast-moving stars up to 25 arcsec off.
+        None when the catalogue does not have all three for the year Gaia saw the star.
         """
 
-        def rows(text: str) -> list[dict]:
-            reply = json.loads(text)
+        def usable(ra, dec, tess_mag) -> tuple[float, float, float]:
+            ra, dec, tess_mag = float(ra), float(dec), float(tess_mag)
+            if not (0 <= ra <= 360 and -90 <= dec <= 90 and math.isfinite(tess_mag)):
+                raise ValueError(f"not a usable place: {ra}, {dec}, {tess_mag}")
+            return ra, dec, tess_mag
+
+        def place(reply: str) -> tuple[float, float, float] | None:
+            reply = json.loads(reply)
             if reply["status"] != "COMPLETE":
                 raise ValueError(f"status {reply['status']}")
-            return reply["data"]
+            if any(str(x["ID"]) != str(tic_id) for x in reply["data"]):
+                raise ValueError("the reply is about another star")
+            if not reply["data"]:
+                return None
+            x = reply["data"][0]
+            found = (*_position_2015(x), x["Tmag"])
+            return None if None in found else usable(*found)
 
         def get() -> str:
             query = {
@@ -152,44 +205,69 @@ class _Session:
                     "filters": [{"paramName": "ID", "values": [str(tic_id)]}],
                 },
             }
-            found = rows(self._request(TIC_URL, {"request": json.dumps(query)}, rows)[1])
-            if not found:
-                return ""
-            x = found[0]
-            position = [x.get("RA_orig"), x.get("Dec_orig")]
-            if None in position:
-                position = [x.get("ra"), x.get("dec")]
-            place = [*position, x.get("Tmag")]
-            return "" if None in place else json.dumps(place)
+            found = place(self._request(TIC_URL, {"request": json.dumps(query)}, place)[1])
+            return json.dumps({"ID": tic_id, "place": found}) if found else ""
 
-        text = self._saved(f"tic/{tic_id}.json", get)
-        return tuple(map(float, json.loads(text))) if text else None
+        def read(saved: str) -> tuple[float, float, float]:
+            saved = json.loads(saved)
+            if saved["ID"] != tic_id:
+                raise ValueError("saved for another star")
+            return usable(*saved["place"])
+
+        text = self._saved(f"tic/{tic_id}.json", get, read)
+        return read(text) if text else None
 
     def field(self, tic_id: int, ra: float, dec: float) -> str:
-        columns = "source_id,ra,dec,phot_g_mean_mag,external_apparent_grvs"
-        circle = f"CIRCLE({ra:.6f},{dec:.6f},{FIELD_ARCSEC / 3600:.6f})"
-        query = (
-            f"SELECT {columns} FROM gaiadr4.gaia_source WHERE 1=CONTAINS(POINT(ra,dec),{circle})"
-        )
-        return self._saved(
-            f"gaia-dr4/field-{FIELD_ARCSEC}/{tic_id}.csv", lambda: self._table(query, columns)
+        place = f"{ra:.6f},{dec:.6f}"
+        circle = f"CIRCLE({place},{FIELD_ARCSEC / 3600:.6f})"
+        return self._counted_table(
+            f"gaia-dr4/field-{FIELD_ARCSEC}/{tic_id}_{place}",  # a field of another place is no use
+            "source_id,ra,dec,phot_g_mean_mag,external_apparent_grvs",
+            f"gaiadr4.gaia_source WHERE 1=CONTAINS(POINT(ra,dec),{circle})",
+            lambda text: check_field(text, ra, dec, FIELD_ARCSEC + 1),  # the archive rounds a bit
         )
 
     def orbits(self, source_id: int) -> str:
-        columns = "source_id,period,semi_amplitude_primary"
-        query = f"SELECT {columns} FROM gaiadr4.nss_two_body_orbit WHERE source_id={source_id}"
-        return self._saved(f"gaia-dr4/orbits/{source_id}.csv", lambda: self._table(query, columns))
+        return self._counted_table(
+            f"gaia-dr4/orbits/{source_id}",
+            "source_id,period,semi_amplitude_primary",
+            f"gaiadr4.nss_two_body_orbit WHERE source_id={source_id}",
+            lambda text: check_orbits(text, source_id),
+        )
+
+    def flags(self, ids: list[int]) -> str:
+        """Which files of single visits the archive has for these stars, the target first.
+
+        The two flags are not in gaia_source, and a star may have no row in all_source_flags. The
+        join gives every star a row here, so a missing one means a damaged reply.
+        """
+        query = (
+            "SELECT g.source_id,f.source_id AS flagged_id,f.has_epoch_rv,f.has_epoch_photometry,"
+            "g.fraction_double_lined"
+            " FROM gaiadr4.gaia_source AS g"
+            " LEFT JOIN gaiadr4.all_source_flags AS f ON f.source_id=g.source_id"
+            f" WHERE g.source_id IN ({','.join(map(str, ids))})"
+        )
+
+        def check(text: str) -> None:
+            read_flags(text, ids)
+
+        return self._saved(
+            f"gaia-dr4/flags/{ids[0]}.csv", lambda: self._result(self._job(query), check), check
+        )
 
     def velocities(self, source_id: int) -> str:
-        return self._file("velocities", "EPOCH_PARAMETERS_RVS_SINGLE", "obs_time_rv", source_id)
+        return self._file("velocities", "EPOCH_PARAMETERS_RVS_SINGLE", check_velocities, source_id)
 
     def brightness(self, source_id: int) -> str:
-        return self._file("brightness", "EPOCH_PHOTOMETRY", "g_obs_time", source_id)
+        return self._file("brightness", "EPOCH_PHOTOMETRY", check_brightness, source_id)
 
     # How it is fetched
 
-    def _file(self, kind: str, archive_name: str, column: str, source_id: int) -> str:
-        """The archive's file of single visits for one star; empty when it has none."""
+    def _file(
+        self, kind: str, archive_name: str, check: Callable[[str, int], None], source_id: int
+    ) -> str:
+        """The archive's file of single visits for a star that has one, so empty is a failure."""
         form = {
             "RETRIEVAL_TYPE": archive_name,
             "ID": source_id,
@@ -197,19 +275,50 @@ class _Session:
             "RELEASE": "Gaia DR4",
             "FORMAT": "csv",
         }
+        url = f"{FILES_URL}?{urlencode(form)}"
 
-        def check(text: str) -> None:
-            if text.strip():
-                _need_columns(text, column)
+        def complete(text: str) -> None:
+            check(text, source_id)
 
-        def get() -> str:
-            url = f"{FILES_URL}?{urlencode(form)}"
-            # An empty reply normally means "no data", but ask twice in case it was a hiccup.
-            return self._request(url, None, check)[1] or self._request(url, None, check)[1]
+        return self._saved(
+            f"gaia-dr4/{kind}/{source_id}.csv",
+            lambda: self._request(url, None, complete)[1],
+            complete,
+        )
 
-        return self._saved(f"gaia-dr4/{kind}/{source_id}.csv", get)
+    def _counted_table(
+        self, name: str, columns: str, source: str, check: Callable[[str], None]
+    ) -> str:
+        """A table with as many rows as the archive counts.
 
-    def _table(self, query: str, columns: str) -> str:
+        A table that lost its last rows looks complete, and one without rows can be a true answer.
+        """
+        count_query = f"SELECT COUNT(*) AS n FROM {source}"
+        text = self._load(f"{name}.csv", check)
+        if text is not None:
+            # Files saved before counts were asked for have none yet.
+            count = self._saved(
+                f"{name}.count",
+                lambda: self._result(self._job(count_query), read_count),
+                read_count,
+            )
+            if count_rows(text) == read_count(count):
+                return text
+
+        def complete(text: str) -> None:
+            check(text)
+            if count_rows(text) != read_count(count):
+                raise ValueError(f"{count_rows(text)} rows instead of {read_count(count)}")
+
+        jobs = self._job(count_query), self._job(f"SELECT {columns} FROM {source}")
+        count = self._result(jobs[0], read_count)
+        text = self._result(jobs[1], complete)
+        self._save(f"{name}.count", count)
+        self._save(f"{name}.csv", text)
+        return text
+
+    def _job(self, query: str) -> str:
+        """Start a table query and return the job's address."""
         form = {
             "REQUEST": "doQuery",
             "LANG": "ADQL",
@@ -217,7 +326,9 @@ class _Session:
             "PHASE": "RUN",
             "QUERY": query,
         }
-        job, _ = self._request(TAP_URL, form)
+        return self._request(TAP_URL, form)[0]
+
+    def _result(self, job: str, check: Callable[[str], object]) -> str:
         while True:
             phase = self._request(f"{job}/phase")[1].strip()
             if phase == "COMPLETED":
@@ -226,9 +337,7 @@ class _Session:
                 raise ArchiveError(f"the Gaia archive ended the query with {phase}")
             if self._stop.wait(POLL_PAUSE):
                 raise ArchiveError("cancelled")
-        return self._request(
-            f"{job}/results/result", None, lambda text: _need_columns(text, *columns.split(","))
-        )[1]
+        return self._request(f"{job}/results/result", None, check)[1]
 
     def _request(
         self,
@@ -258,26 +367,31 @@ class _Session:
                 problem = f"{type(e).__name__}: {e}"
         raise ArchiveError(f"no usable reply after {TRIES} tries ({problem})")
 
-    def _saved(self, name: str, get: Callable[[], str]) -> str:
-        """The saved reply, or a new one that is then saved. Empty replies are never saved."""
-        if self._cache is None:
-            return get()
-        path = self._cache / name
-        try:
-            return path.read_text()
-        except FileNotFoundError:
-            pass
-        text = get()
-        if text.strip():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            # Write aside and swap in, so nobody ever reads half a file.
-            with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
-                f.write(text)
-            os.replace(f.name, path)
+    def _saved(self, name: str, get: Callable[[], str], check: Callable[[str], object]) -> str:
+        """The saved reply if it passes `check`, or a new one, saved unless it is empty."""
+        text = self._load(name, check)
+        if text is None:
+            text = get()
+            if text.strip():
+                self._save(name, text)
         return text
 
+    def _load(self, name: str, check: Callable[[str], object]) -> str | None:
+        if self._cache is None:
+            return None
+        try:
+            text = (self._cache / name).read_text()
+            check(text)
+        except (FileNotFoundError, ValueError, KeyError, TypeError):
+            return None
+        return text
 
-def _need_columns(text: str, *columns: str) -> None:
-    header = text.partition("\n")[0].strip().split(",")
-    if not set(columns) <= set(header):
-        raise ValueError(f"not the expected table, it starts with {text[:80]!r}")
+    def _save(self, name: str, text: str) -> None:
+        if self._cache is None:
+            return
+        path = self._cache / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Write aside and swap in, so nobody ever reads half a file.
+        with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
+            f.write(text)
+        os.replace(f.name, path)
