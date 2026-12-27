@@ -44,6 +44,11 @@ def orbits_of(source_id):
     return header + "".join(r for r in rows if r.startswith(str(source_id)))
 
 
+def archive_field(archive, tic_id=SWINGING):
+    x = pd.read_csv(HERE / "candidates.csv").set_index("star").loc[f"TIC{tic_id}"]
+    return archive.table_query(f"gaia_source CIRCLE({x.ra},{x.dec},{gaia.FIELD_ARCSEC / 3600})")[1]
+
+
 def run(tic_id, **kwargs):
     return check_star(tic_id, [candidate(tic_id)], **kwargs)
 
@@ -68,7 +73,7 @@ def test_an_archive_that_is_down_is_an_error_and_not_an_answer(archive):
 def test_one_failure_is_retried(archive, kind):
     normal = {
         "tic": None,
-        "field": (HERE / "field.csv").read_text(),
+        "field": archive_field(archive),
         "orbits": orbits_of(5505717481529404416),
         "velocities": (HERE / "velocities/5505717481529404416.csv").read_text(),
     }[kind]
@@ -412,3 +417,17 @@ def test_a_position_of_2000_with_unknown_drift_is_not_enough_data(archive, unkno
     assert r.candidates[0].answer is Answer.NOT_ENOUGH_DATA
     assert "position" in r.candidates[0].orbit.reason
     assert archive.requests == ["tic"]
+
+
+def test_a_saved_field_around_another_place_is_fetched_again(archive, tmp_path):
+    """Such fields were saved when the position of 2000 was used as it is."""
+    want = run(SWINGING, cache_dir=tmp_path)
+    (saved,) = saved_files(tmp_path, "field")
+    good = saved.read_text()
+    header, *rows = good.splitlines(keepends=True)
+    cells = rows[-1].split(",")
+    dec = header.split(",").index("dec")
+    cells[dec] = str(float(cells[dec]) + 100 / 3600)
+    saved.write_text("".join([header, *rows[:-1], ",".join(cells)]))
+    assert run(SWINGING, cache_dir=tmp_path) == want
+    assert saved.read_text() == good

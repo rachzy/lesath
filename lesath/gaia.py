@@ -213,7 +213,7 @@ class _Session:
             f"gaia-dr4/field-{FIELD_ARCSEC}/{tic_id}",
             "source_id,ra,dec,phot_g_mean_mag,external_apparent_grvs",
             f"gaiadr4.gaia_source WHERE 1=CONTAINS(POINT(ra,dec),{circle})",
-            check_field,
+            lambda text: check_field(text, ra, dec, FIELD_ARCSEC + 1),  # the archive rounds a bit
         )
 
     def orbits(self, source_id: int) -> str:

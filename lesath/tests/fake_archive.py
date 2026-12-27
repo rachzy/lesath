@@ -9,6 +9,8 @@ from urllib.parse import parse_qs, urlsplit
 
 import pandas as pd
 
+from lesath.match import separation_arcsec
+
 HERE = Path(__file__).parent / "fixtures"
 
 
@@ -63,7 +65,7 @@ class FakeArchive:
                 return 200, normal
             return planned.pop(0) if len(planned) > 1 else planned[0]
 
-    def _query(self, query: str) -> tuple[str, str]:
+    def table_query(self, query: str) -> tuple[str, str]:
         """The kind of a table query and its honest result."""
         ids = re.findall(r"\d{19}", query)
         if "all_source_flags" in query:
@@ -73,6 +75,8 @@ class FakeArchive:
         if kind == "orbits":
             header, *rows = text.splitlines(keepends=True)
             text = header + "".join(r for r in rows if r.split(",")[0] in ids)
+        if circle := re.search(r"CIRCLE\((.+?),(.+?),(.+?)\)", query):
+            text = _inside(text, *map(float, circle.groups()))
         if "COUNT(*)" in query:
             return "count", f"n\n{text.count(chr(10)) - 1}\n"
         return kind, text
@@ -85,7 +89,7 @@ class FakeArchive:
             star = json.loads(form["request"][0])["params"]["filters"][0]["values"][0]
             reply = self._reply("tic", json.dumps({"status": "COMPLETE", "data": _tic(star)}))
         elif path.path == "/tap" and "QUERY" in form:
-            status, text = self._reply(*self._query(form["QUERY"][0]))
+            status, text = self._reply(*self.table_query(form["QUERY"][0]))
             if status == 200:
                 with self._lock:
                     job = f"/tap/{len(self._jobs)}"
@@ -115,6 +119,14 @@ class FakeArchive:
             handler.wfile.write(data)
         except OSError:
             pass  # the client gave up
+
+
+def _inside(field: str, ra: float, dec: float, degrees: float) -> str:
+    header, *rows = field.splitlines(keepends=True)
+    i, j = header.split(",").index("ra"), header.split(",").index("dec")
+    cells = [r.split(",") for r in rows]
+    near = [separation_arcsec(ra, dec, float(c[i]), float(c[j])) <= degrees * 3600 for c in cells]
+    return header + "".join(r for r, keep in zip(rows, near) if keep)
 
 
 def all_files_exist(ids: list[str]) -> str:

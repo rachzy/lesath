@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 
 from lesath import rules
+from lesath.match import separation_arcsec
 from lesath.types import GaiaSource, LightCurve, Orbit, Velocities
 
 GAIA_EPOCH_BJD = 2455197.5  # Gaia counts days from here
@@ -76,11 +77,14 @@ def read_brightness(text: str) -> LightCurve:
 # Checks of a file's content. They raise ValueError when it is damaged; the readers above do not.
 
 
-def check_field(text: str) -> None:
+def check_field(text: str, ra: float, dec: float, arcsec: float) -> None:
+    """Every star must be this close to the place asked for."""
     for r in _rows(text, "source_id", "ra", "dec", "phot_g_mean_mag", "external_apparent_grvs"):
         int(r["source_id"])
         _numbers(r, "ra", "dec")
         _numbers_or_blank(r, "phot_g_mean_mag", "external_apparent_grvs")
+        if separation_arcsec(ra, dec, float(r["ra"]), float(r["dec"])) > arcsec:
+            raise ValueError("the table is about another place on the sky")
 
 
 def check_orbits(text: str, source_id: int) -> None:

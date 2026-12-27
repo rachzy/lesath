@@ -74,7 +74,9 @@ def test_blanks_the_archive_really_sends_are_accepted():
     check_brightness(rows(FLUX, f"{BIG_ID},,,", f"{BIG_ID},1,2,3"), BIG_ID)
     check_orbits(rows("source_id,period,semi_amplitude_primary", f"{BIG_ID},4.9,"), BIG_ID)
     check_orbits(rows("source_id,period,semi_amplitude_primary"), BIG_ID)
-    check_field(rows("source_id,ra,dec,phot_g_mean_mag,external_apparent_grvs", f"{BIG_ID},1,2,,"))
+    check_field(
+        rows("source_id,ra,dec,phot_g_mean_mag,external_apparent_grvs", f"{BIG_ID},1,2,,"), 1, 2, 43
+    )
 
 
 @pytest.mark.parametrize(
