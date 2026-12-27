@@ -8,7 +8,7 @@ import pytest
 
 from lesath import gaia
 from lesath.api import Answer, ArchiveError, Candidate, check_star
-from lesath.tests.fake_archive import HERE, FakeArchive
+from lesath.tests.fake_archive import FLAGS, HERE, FakeArchive
 
 SWINGING = 291555748  # also has one neighbour able to fake its dip
 CULPRIT = 4999813
@@ -102,14 +102,13 @@ def test_a_refused_request_is_not_repeated(archive):
 
 
 VELOCITY_HEADER = (HERE / "velocities/5505717481529404416.csv").read_text().splitlines()[0] + "\n"
-FLAGS = "source_id,has_epoch_rv,has_epoch_photometry,fraction_double_lined\n"
 SWINGING_ID = 5505717481529404416
 
 
-def flags(target, neighbours="true,true,"):
-    """What the flag table holds when every neighbour has the same flags."""
-    rows = {SWINGING_ID: target}
-    return lambda ids: FLAGS + "".join(f"{i},{rows.get(int(i), neighbours)}\n" for i in ids)
+def flags(target, neighbours="{0},true,true,"):
+    """What the flag table holds when every neighbour has the same flags. {0} is the star's id."""
+    rows = {str(SWINGING_ID): target}
+    return lambda ids: FLAGS + "".join(f"{i},{rows.get(i, neighbours).format(i)}\n" for i in ids)
 
 
 @pytest.mark.parametrize("empty", ["", " \n", VELOCITY_HEADER], ids=["nothing", "space", "header"])
@@ -124,7 +123,7 @@ def test_an_empty_file_that_gaia_says_it_has_is_an_error(archive, tmp_path, kind
 
 @pytest.mark.parametrize(
     "target",
-    ["false,true,0.0", ",,", "true,true,1.0"],
+    ["{0},false,true,0.0", ",,,", "{0},true,true,1.0"],
     ids=["no velocities", "not in the flag table", "only double-lined visits"],
 )
 def test_velocities_gaia_does_not_have_are_not_downloaded(archive, target):
@@ -135,9 +134,9 @@ def test_velocities_gaia_does_not_have_are_not_downloaded(archive, target):
     assert "no speeds" in r.swing.reason
 
 
-@pytest.mark.parametrize("neighbour", ["true,false,", ",,"])
+@pytest.mark.parametrize("neighbour", ["{0},true,false,", ",,,"])
 def test_brightness_gaia_does_not_have_is_not_downloaded(archive, neighbour):
-    archive.flags = flags("true,true,0.0", neighbour)
+    archive.flags = flags("{0},true,true,0.0", neighbour)
     r = run(SWINGING).candidates[0]
     assert archive.count("brightness") == 0
     assert r.neighbour.answer is Answer.NOT_ENOUGH_DATA
@@ -147,8 +146,8 @@ def test_brightness_gaia_does_not_have_is_not_downloaded(archive, neighbour):
     "bad",
     [
         FLAGS,
-        FLAGS + f"{SWINGING_ID},true,true,0.0\n",
-        FLAGS + "1111111111111111111,true,true,0.0\n",
+        FLAGS + f"{SWINGING_ID},{SWINGING_ID},true,true,0.0\n",
+        FLAGS + "1111111111111111111,1111111111111111111,true,true,0.0\n",
         "",
     ],
     ids=["no rows", "a star missing", "another star", "nothing"],
@@ -459,3 +458,22 @@ def test_a_field_saved_around_a_slightly_different_position_is_not_used(archive,
     for p in (tmp_path / f"gaia-dr4/field-{gaia.FIELD_ARCSEC}").iterdir():
         p.with_name(f"{CULPRIT}{p.suffix}").write_text(p.read_text())
     assert run(CULPRIT, cache_dir=tmp_path).candidates[0].neighbour.answer is Answer.WARNING
+
+
+@pytest.mark.parametrize(
+    "target",
+    ["{0},,true,0.0", "{0},true,,0.0", "{0},,,", ",true,true,0.0", "7,true,true,0.0"],
+    ids=["no velocity flag", "no brightness flag", "no flags", "flags without a row", "other row"],
+)
+def test_a_blank_flag_is_damage_and_not_a_no(archive, target):
+    archive.flags = flags(target)
+    with pytest.raises(ArchiveError):
+        run(SWINGING)
+
+
+def test_saved_flags_in_the_old_format_are_fetched_again(archive, tmp_path):
+    want = run(SWINGING, cache_dir=tmp_path)
+    (saved,) = saved_files(tmp_path, "flags")
+    old = pd.read_csv(saved, dtype=str).drop(columns="flagged_id")
+    saved.write_text(old.assign(has_epoch_rv="").to_csv(index=False))
+    assert run(SWINGING, cache_dir=tmp_path) == want

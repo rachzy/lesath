@@ -232,7 +232,8 @@ class _Session:
         join gives every star a row here, so a missing one means a damaged reply.
         """
         query = (
-            "SELECT g.source_id,f.has_epoch_rv,f.has_epoch_photometry,g.fraction_double_lined"
+            "SELECT g.source_id,f.source_id AS flagged_id,f.has_epoch_rv,f.has_epoch_photometry,"
+            "g.fraction_double_lined"
             " FROM gaiadr4.gaia_source AS g"
             " LEFT JOIN gaiadr4.all_source_flags AS f ON f.source_id=g.source_id"
             f" WHERE g.source_id IN ({','.join(map(str, ids))})"

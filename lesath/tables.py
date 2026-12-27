@@ -126,21 +126,23 @@ class Files(NamedTuple):
 
 
 def read_flags(text: str, ids: list[int]) -> dict[int, Files]:
-    """The files of each star in `ids`; ValueError if any star is missing.
+    """The files of each star in `ids`; ValueError if any star or flag is missing.
 
-    Checked on the archive, 2026-12-26: a star without flags has no files. The velocity flag is only
-    right for stars bright enough to have speeds. It is also set for stars seen double on every
-    visit, whose speeds are in another file.
+    `flagged_id` is blank for a star that has no row in the flag table. Checked on the archive,
+    2026-12-26: such a star has no files, and the rows of the others never have a blank flag. The
+    velocity flag is only right for stars bright enough to have speeds. It is also set for stars
+    seen double on every visit, whose speeds are in another file.
     """
     names = ("has_epoch_rv", "has_epoch_photometry")
-    rows = _rows(text, "source_id", *names, "fraction_double_lined")
+    rows = _rows(text, "source_id", "flagged_id", *names, "fraction_double_lined")
     if sorted(r["source_id"] for r in rows) != sorted(map(str, ids)):
         raise ValueError("the flags are not those of the stars asked for")
     out = {}
     for r in rows:
         velocities, brightness = (r[c].lower() for c in names)
-        if {velocities, brightness} - {"true", "false", ""}:
-            raise ValueError(f"unknown flags {velocities!r} and {brightness!r}")
+        known = {"true", "false"} if r["flagged_id"] else {""}
+        if r["flagged_id"] not in ("", r["source_id"]) or not {velocities, brightness} <= known:
+            raise ValueError(f"unusable flags {velocities!r} and {brightness!r}")
         _numbers_or_blank(r, "fraction_double_lined")
         double = r["fraction_double_lined"]
         always_double = double not in BLANK and float(double) == 1

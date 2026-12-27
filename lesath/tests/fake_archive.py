@@ -129,9 +129,11 @@ def _inside(field: str, ra: float, dec: float, degrees: float) -> str:
     return header + "".join(r for r, keep in zip(rows, near) if keep)
 
 
+FLAGS = "source_id,flagged_id,has_epoch_rv,has_epoch_photometry,fraction_double_lined\n"
+
+
 def all_files_exist(ids: list[str]) -> str:
-    header = "source_id,has_epoch_rv,has_epoch_photometry,fraction_double_lined\n"
-    return header + "".join(f"{i},true,true,0.0\n" for i in ids)
+    return FLAGS + "".join(f"{i},{i},true,true,0.0\n" for i in ids)
 
 
 def _tic(star: str) -> list[dict]:
