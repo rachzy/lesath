@@ -1,4 +1,5 @@
 import json
+import math
 import threading
 import time
 
@@ -382,3 +383,32 @@ def test_an_old_or_damaged_saved_tic_reply_is_fetched_again(archive, tmp_path, o
     (tmp_path / f"tic/{SWINGING}.json").write_text(old)
     assert run(SWINGING, cache_dir=tmp_path) == want
     assert archive.count("tic") == 2
+
+
+# A star without its original position in the TIC
+
+
+def tic_without_original_position(archive, **changes):
+    """The swinging star with only its place in the year 2000, 23 arcsec from where Gaia saw it."""
+    x = pd.read_csv(HERE / "candidates.csv").set_index("star").loc[f"TIC{SWINGING}"]
+    dec = x.dec - 1.2 * 15.5 / 3600
+    ra = x.ra + 0.9 * 15.5 / 3600 / math.cos(math.radians(dec))
+    row = {"ID": SWINGING, "RA_orig": None, "Dec_orig": None, "Tmag": x.st_tmag}
+    row |= {"ra": ra, "dec": dec, "pmRA": -900.0, "pmDEC": 1200.0} | changes
+    archive.replies["tic"] = [(200, json.dumps({"status": "COMPLETE", "data": [row]}))]
+
+
+def test_the_position_of_2000_is_moved_to_when_gaia_saw_the_star(archive):
+    tic_without_original_position(archive)
+    r = run(SWINGING)
+    assert r.gaia_source_id == SWINGING_ID
+    assert r.candidates[0].answer is Answer.WARNING
+
+
+@pytest.mark.parametrize("unknown", ["pmRA", "pmDEC", "ra"])
+def test_a_position_of_2000_with_unknown_drift_is_not_enough_data(archive, unknown):
+    tic_without_original_position(archive, **{unknown: None})
+    r = run(SWINGING)
+    assert r.candidates[0].answer is Answer.NOT_ENOUGH_DATA
+    assert "position" in r.candidates[0].orbit.reason
+    assert archive.requests == ["tic"]

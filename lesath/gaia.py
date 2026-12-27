@@ -72,7 +72,9 @@ def fetch(
     with _Session(cache_dir, progress) as s:
         place = s.wait({"tic": s.start(s.tic, tic_id)}, "Looking up the star")["tic"]
         if place is None:
-            return StarData(star, None, "the TIC catalogue has no position and brightness for it")
+            return StarData(
+                star, None, "the TIC catalogue has no usable position or brightness for it"
+            )
         ra, dec, tess_mag = place
 
         text = s.wait({"f": s.start(s.field, tic_id, ra, dec)}, "Finding the star in Gaia")["f"]
@@ -109,6 +111,22 @@ def fetch(
 
 def _could_fake_any(n: Neighbour, candidates: Sequence[Candidate]) -> bool:
     return any(c.depth and needed_dimming(c.depth, n.delta_mag) < 1 for c in candidates)
+
+
+def _position_2015(x: dict) -> tuple[float | None, float | None]:
+    """Right ascension and declination from a row of the TIC, for 2015.5 like Gaia's.
+
+    The original position is for 2015.5 for nearly all stars. The main one is for the year 2000,
+    which puts fast-moving stars up to 25 arcsec off, so it needs the star's drift since then.
+    """
+    ra, dec = x.get("RA_orig"), x.get("Dec_orig")
+    if None not in (ra, dec):
+        return ra, dec
+    ra, dec, drift_ra, drift_dec = (x.get(c) for c in ("ra", "dec", "pmRA", "pmDEC"))
+    if None in (ra, dec, drift_ra, drift_dec):
+        return None, None
+    degrees = 15.5 / 3.6e6  # 15.5 years of drift, from milliarcseconds
+    return (ra + drift_ra * degrees / math.cos(math.radians(dec))) % 360, dec + drift_dec * degrees
 
 
 class _Session:
@@ -153,8 +171,7 @@ class _Session:
     def tic(self, tic_id: int) -> tuple[float, float, float] | None:
         """Right ascension, declination and TESS brightness.
 
-        The position is the catalogue's original one (2015.5 for nearly all stars). Its main
-        position is for the year 2000, which puts fast-moving stars up to 25 arcsec off.
+        None when the catalogue does not have all three for the year Gaia saw the star.
         """
 
         def rows(text: str) -> list[dict]:
@@ -177,11 +194,7 @@ class _Session:
             found = rows(self._request(TIC_URL, {"request": json.dumps(query)}, rows)[1])
             if not found:
                 return ""
-            x = found[0]
-            position = [x.get("RA_orig"), x.get("Dec_orig")]
-            if None in position:
-                position = [x.get("ra"), x.get("dec")]
-            place = [*position, x.get("Tmag")]
+            place = [*_position_2015(found[0]), found[0].get("Tmag")]
             return "" if None in place else json.dumps({"ID": tic_id, "place": place})
 
         def read(text: str) -> tuple[float, float, float]:
