@@ -38,6 +38,11 @@ def candidate(tic_id, **changes):
     return Candidate(**(values | changes))
 
 
+def orbits_of(source_id):
+    header, *rows = (HERE / "orbits.csv").read_text().splitlines(keepends=True)
+    return header + "".join(r for r in rows if r.startswith(str(source_id)))
+
+
 def run(tic_id, **kwargs):
     return check_star(tic_id, [candidate(tic_id)], **kwargs)
 
@@ -63,12 +68,12 @@ def test_one_failure_is_retried(archive, kind):
     normal = {
         "tic": None,
         "field": (HERE / "field.csv").read_text(),
-        "orbits": (HERE / "orbits.csv").read_text(),
+        "orbits": orbits_of(5505717481529404416),
         "velocities": (HERE / "velocities/5505717481529404416.csv").read_text(),
     }[kind]
     if normal is None:
         x = pd.read_csv(HERE / "candidates.csv").set_index("star").loc[f"TIC{SWINGING}"]
-        row = {"RA_orig": x.ra, "Dec_orig": x.dec, "Tmag": x.st_tmag}
+        row = {"ID": SWINGING, "RA_orig": x.ra, "Dec_orig": x.dec, "Tmag": x.st_tmag}
         normal = json.dumps({"status": "COMPLETE", "data": [row]})
     archive.replies[kind] = [(500, "oops"), (200, normal)]
     assert run(SWINGING).candidates[0].answer is Answer.WARNING
@@ -136,7 +141,7 @@ def field_row(source_id, ra, dec, g_mag, grvs):
 def test_a_faint_lonely_star_needs_no_files(archive):
     x = pd.read_csv(HERE / "candidates.csv").set_index("star").loc[f"TIC{SWINGING}"]
     row = field_row(5, x.ra, x.dec, x.st_tmag + 0.5, 14.1)
-    archive.replies["field"] = [(200, f"{HEADER}\n{row}\n")]
+    archive.tables["field"] = f"{HEADER}\n{row}\n"
     r = run(SWINGING).candidates[0]
     assert archive.count("velocities") == archive.count("brightness") == 0
     assert "too faint" in r.swing.reason
@@ -146,15 +151,17 @@ def test_a_faint_lonely_star_needs_no_files(archive):
 def test_two_possible_targets_end_the_search(archive):
     x = pd.read_csv(HERE / "candidates.csv").set_index("star").loc[f"TIC{SWINGING}"]
     rows = [field_row(i, x.ra, x.dec, x.st_tmag + 0.5, 10.0) for i in (5, 6)]
-    archive.replies["field"] = [(200, "\n".join([HEADER, *rows]) + "\n")]
+    archive.tables["field"] = "\n".join([HEADER, *rows]) + "\n"
     r = run(SWINGING)
     assert r.candidates[0].answer is Answer.NOT_ENOUGH_DATA
     assert "two Gaia stars" in r.candidates[0].orbit.reason
-    assert archive.requests == ["tic", "field"]
+    assert set(archive.requests) == {"tic", "field", "count"}
 
 
 @pytest.mark.parametrize(
-    "rows", [[], [{"RA_orig": 1.0, "Dec_orig": 1.0, "Tmag": None}]], ids=["unknown", "no Tmag"]
+    "rows",
+    [[], [{"ID": SWINGING, "RA_orig": 1.0, "Dec_orig": 1.0, "Tmag": None}]],
+    ids=["unknown", "no Tmag"],
 )
 def test_a_star_the_tic_cannot_place_is_not_enough_data(archive, rows):
     archive.replies["tic"] = [(200, json.dumps({"status": "COMPLETE", "data": rows}))]
@@ -219,3 +226,105 @@ def test_requests_carry_only_a_generic_client_name(archive):
     assert "user-agent: python-client" in sent
     assert "lesath" not in sent
     assert "from:" not in sent
+
+
+# Damaged files. Each kind below hides or invents a warning if it is believed.
+
+ORBIT_ONLY = 237200747
+SWING_ONLY = 239638934
+
+
+def one_time_missing(text):
+    header, first, *rest = text.splitlines(keepends=True)
+    cells = first.split(",")
+    cells[header.split(",").index("obs_time_rv")] = ""
+    return "".join([header, ",".join(cells), *rest])
+
+
+def another_star(text):
+    header, *rows = text.splitlines(keepends=True)
+    return header + "".join("1111111111111111111" + r[19:] for r in rows)
+
+
+def only_target(text):
+    header, *rows = text.splitlines(keepends=True)
+    targets = {str(w["source_id"]) for w in json.loads((HERE / "expected.json").read_text())}
+    return header + "".join(r for r in rows if r.split(",")[0] in targets)
+
+
+DAMAGE = {
+    "orbit row cut off": (ORBIT_ONLY, "orbits", lambda t: t[: t.rindex(",")]),
+    "orbit missing": (ORBIT_ONLY, "orbits", lambda t: t.splitlines(keepends=True)[0]),
+    "orbit of another star": (ORBIT_ONLY, "orbits", another_star),
+    "field with only the target": (CULPRIT, "field", only_target),
+    "field cut off": (CULPRIT, "field", lambda t: t[: len(t) // 2]),
+    "velocity time missing": (SWING_ONLY, "velocities", one_time_missing),
+    "velocities cut off": (SWING_ONLY, "velocities", lambda t: t[: len(t) // 2]),
+    "velocities of another star": (SWING_ONLY, "velocities", another_star),
+    "brightness cut off": (CULPRIT, "brightness", lambda t: t[: len(t) // 2]),
+    "brightness of another star": (CULPRIT, "brightness", another_star),
+}
+damaged = pytest.mark.parametrize("tic_id, kind, damage", DAMAGE.values(), ids=DAMAGE)
+
+
+def saved_files(folder, kind):
+    return [p for p in folder.rglob("*.csv") if p.relative_to(folder).parts[1].startswith(kind)]
+
+
+@damaged
+def test_a_damaged_reply_is_asked_again(archive, tmp_path, tic_id, kind, damage):
+    want = run(tic_id, cache_dir=tmp_path)
+    good = saved_files(tmp_path, kind)[0]
+    archive.replies[kind] = [(200, damage(good.read_text()))]
+    with pytest.raises(ArchiveError):
+        run(tic_id)
+    archive.replies.clear()
+    assert run(tic_id) == want
+
+
+@damaged
+def test_a_damaged_saved_file_is_fetched_again(archive, tmp_path, tic_id, kind, damage):
+    want = run(tic_id, cache_dir=tmp_path)
+    good = {p: p.read_text() for p in saved_files(tmp_path, kind)}
+    for p, text in good.items():
+        p.write_text(damage(text))
+    archive.replies[kind] = [(503, "")]
+    with pytest.raises(ArchiveError):
+        run(tic_id, cache_dir=tmp_path)
+    archive.replies.clear()
+    assert run(tic_id, cache_dir=tmp_path) == want
+    assert {p: p.read_text() for p in good} == good
+
+
+def test_a_saved_file_that_is_not_text_is_fetched_again(archive, tmp_path):
+    want = run(SWING_ONLY, cache_dir=tmp_path)
+    for p in tmp_path.rglob("*.*"):
+        p.write_bytes(b"\xff\xfe\x00")
+    assert run(SWING_ONLY, cache_dir=tmp_path) == want
+
+
+def test_saved_tables_without_a_count_are_counted_and_kept(archive, tmp_path):
+    want = run(CULPRIT, cache_dir=tmp_path)
+    counts = list(tmp_path.rglob("*.count"))
+    assert len(counts) == 2
+    for p in counts:
+        p.unlink()
+    archive.requests.clear()
+    assert run(CULPRIT, cache_dir=tmp_path) == want
+    assert archive.requests == ["count", "count"]
+
+
+def test_a_tic_reply_about_another_star_is_an_error(archive):
+    x = pd.read_csv(HERE / "candidates.csv").set_index("star").loc[f"TIC{SWINGING}"]
+    row = {"ID": CULPRIT, "RA_orig": x.ra, "Dec_orig": x.dec, "Tmag": x.st_tmag}
+    archive.replies["tic"] = [(200, json.dumps({"status": "COMPLETE", "data": [row]}))]
+    with pytest.raises(ArchiveError):
+        run(SWINGING)
+
+
+@pytest.mark.parametrize("old", ["[1.0, 2.0, 3.0]", '{"ID": 5}', "[1.0,", "5"])
+def test_an_old_or_damaged_saved_tic_reply_is_fetched_again(archive, tmp_path, old):
+    want = run(SWINGING, cache_dir=tmp_path)
+    (tmp_path / f"tic/{SWINGING}.json").write_text(old)
+    assert run(SWINGING, cache_dir=tmp_path) == want
+    assert archive.count("tic") == 2

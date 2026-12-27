@@ -1,6 +1,16 @@
 import numpy as np
+import pytest
 
-from lesath.tables import read_brightness, read_field, read_orbits, read_velocities
+from lesath.tables import (
+    check_brightness,
+    check_field,
+    check_orbits,
+    check_velocities,
+    read_brightness,
+    read_field,
+    read_orbits,
+    read_velocities,
+)
 
 BIG_ID = 5505717481529404416
 
@@ -46,3 +56,55 @@ def test_brightness_is_relative_to_the_median():
 def test_empty_files_mean_no_visits():
     assert len(read_velocities("").bjd) == 0
     assert len(read_brightness("\n").bjd) == 0
+
+
+def rows(header, *lines):
+    return "".join(f"{x}\n" for x in (header, *lines))
+
+
+VELOCITY = (
+    "source_id,obs_time_rv,radial_velocity,radial_velocity_error,"
+    "rv_validity_flag,rv_outlier_condition"
+)
+FLUX = "source_id,g_obs_time,g_flux,g_flux_error"
+
+
+def test_blanks_the_archive_really_sends_are_accepted():
+    check_velocities(rows(VELOCITY, f"{BIG_ID},1.0,,,false,", f"{BIG_ID},2,3,0.5,true,0"), BIG_ID)
+    check_brightness(rows(FLUX, f"{BIG_ID},,,", f"{BIG_ID},1,2,3"), BIG_ID)
+    check_orbits(rows("source_id,period,semi_amplitude_primary", f"{BIG_ID},4.9,"), BIG_ID)
+    check_orbits(rows("source_id,period,semi_amplitude_primary"), BIG_ID)
+    check_field(rows("source_id,ra,dec,phot_g_mean_mag,external_apparent_grvs", f"{BIG_ID},1,2,,"))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "{0},,10.0,0.5,true,0.0",
+        "{0},1.0,,0.5,true,0.0",
+        "{0},1.0,10.0,,true,0.0",
+        "{0},1.0,10.0,0.5,,0.0",
+        "{0},1.0,1x.0,0.5,true,0.0",
+        "{0},1.0,10.0,0.5,true",
+        "{1},1.0,10.0,0.5,true,0.0",
+    ],
+    ids=["time", "speed", "error", "validity", "not a number", "short row", "other star"],
+)
+def test_damaged_velocities_are_refused(line):
+    good = f"{BIG_ID},2.0,10.0,0.5,true,0.0"
+    with pytest.raises(ValueError):
+        check_velocities(rows(VELOCITY, good, line.format(BIG_ID, BIG_ID + 1)), BIG_ID)
+
+
+@pytest.mark.parametrize("line", ["{0},,2,3", "{0},1,,3", "{0},1,2,", "{0},1,2,inf"])
+def test_brightness_with_part_of_a_visit_is_refused(line):
+    with pytest.raises(ValueError):
+        check_brightness(rows(FLUX, f"{BIG_ID},1,2,3", line.format(BIG_ID)), BIG_ID)
+
+
+def test_files_without_visits_are_refused():
+    for text in ("", "\n", rows(VELOCITY)):
+        with pytest.raises(ValueError):
+            check_velocities(text, BIG_ID)
+    with pytest.raises(ValueError):
+        check_brightness(rows(FLUX), BIG_ID)

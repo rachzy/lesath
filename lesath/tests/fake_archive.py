@@ -1,6 +1,7 @@
 """A small stand-in for the Gaia and TIC archives, serving the fixtures over real HTTP."""
 
 import json
+import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,11 +15,13 @@ HERE = Path(__file__).parent / "fixtures"
 class FakeArchive:
     """Set `replies[kind]` to a list of (status, body) to misbehave; the last one repeats.
 
-    Kinds: tic, field, orbits, velocities, brightness.
+    Kinds: tic, field, orbits, count, flags, velocities, brightness. Set `tables[kind]` to change
+    what the archive holds: counts then agree with it.
     """
 
     def __init__(self):
         self.replies: dict[str, list[tuple[int, str]]] = {}
+        self.tables: dict[str, str] = {}
         self.requests: list[str] = []  # the kind of each request
         self.sent: list[str] = []  # everything the client sent, headers included
         self.gate = threading.Event()  # clear it to make file downloads hang
@@ -59,6 +62,22 @@ class FakeArchive:
                 return 200, normal
             return planned.pop(0) if len(planned) > 1 else planned[0]
 
+    def _query(self, query: str) -> tuple[str, str]:
+        """The kind of a table query and its honest result."""
+        ids = re.findall(r"\d{19}", query)
+        if "all_source_flags" in query:
+            rows = "".join(f"{i},true,true,0.0\n" for i in ids)
+            header = "source_id,has_epoch_rv,has_epoch_photometry,fraction_double_lined\n"
+            return "flags", self.tables.get("flags", header + rows)
+        kind = "orbits" if "nss_two_body_orbit" in query else "field"
+        text = self.tables.get(kind, (HERE / f"{kind}.csv").read_text())
+        if kind == "orbits":
+            header, *rows = text.splitlines(keepends=True)
+            text = header + "".join(r for r in rows if r.split(",")[0] in ids)
+        if "COUNT(*)" in query:
+            return "count", f"n\n{text.count(chr(10)) - 1}\n"
+        return kind, text
+
     def _answer(self, handler, body: str) -> None:
         self.sent.append(f"{handler.path}\n{handler.headers}\n{body}")
         path = urlsplit(handler.path)
@@ -67,8 +86,7 @@ class FakeArchive:
             star = json.loads(form["request"][0])["params"]["filters"][0]["values"][0]
             reply = self._reply("tic", json.dumps({"status": "COMPLETE", "data": _tic(star)}))
         elif path.path == "/tap" and "QUERY" in form:
-            kind = "orbits" if "nss_two_body_orbit" in form["QUERY"][0] else "field"
-            status, text = self._reply(kind, (HERE / f"{kind}.csv").read_text())
+            status, text = self._reply(*self._query(form["QUERY"][0]))
             if status == 200:
                 with self._lock:
                     job = f"/tap/{len(self._jobs)}"

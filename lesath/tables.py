@@ -1,5 +1,7 @@
 """Turns the archive's CSV text into the types the checks use. No network."""
 
+import csv
+import math
 from io import StringIO
 
 import numpy as np
@@ -9,6 +11,7 @@ from lesath import rules
 from lesath.types import GaiaSource, LightCurve, Orbit, Velocities
 
 GAIA_EPOCH_BJD = 2455197.5  # Gaia counts days from here
+BLANK = ("", "NaN")
 
 
 def _read(text: str, columns: list[str]) -> pd.DataFrame:
@@ -67,3 +70,85 @@ def read_brightness(text: str) -> LightCurve:
         flux / median,
         d.g_flux_error.to_numpy(float) / median,
     )
+
+
+# Checks of a file's content. They raise ValueError when it is damaged; the readers above do not.
+
+
+def check_field(text: str) -> None:
+    for r in _rows(text, "source_id", "ra", "dec", "phot_g_mean_mag", "external_apparent_grvs"):
+        int(r["source_id"])
+        _numbers(r, "ra", "dec")
+        _numbers_or_blank(r, "phot_g_mean_mag", "external_apparent_grvs")
+
+
+def check_orbits(text: str, source_id: int) -> None:
+    for r in _rows(text, "source_id", "period", "semi_amplitude_primary", source_id=source_id):
+        _numbers_or_blank(r, "period", "semi_amplitude_primary")
+
+
+def check_velocities(text: str, source_id: int) -> None:
+    """Gaia leaves the speed blank only on visits it marks as invalid, and never the time."""
+    names = ("radial_velocity", "radial_velocity_error")
+    more = ("obs_time_rv", "rv_validity_flag", "rv_outlier_condition")
+    rows = _rows(text, "source_id", *names, *more, source_id=source_id)
+    _need_rows(rows)
+    for r in rows:
+        _numbers(r, "obs_time_rv")
+        _numbers_or_blank(r, *names, "rv_outlier_condition")
+        valid = r["rv_validity_flag"].lower()
+        if valid not in ("true", "false"):
+            raise ValueError(f"rv_validity_flag is {valid!r}")
+        if valid == "true":
+            _numbers(r, *names)
+
+
+def check_brightness(text: str, source_id: int) -> None:
+    """Gaia leaves the time, flux and error blank together or not at all."""
+    names = ("g_obs_time", "g_flux", "g_flux_error")
+    rows = _rows(text, "source_id", *names, source_id=source_id)
+    _need_rows(rows)
+    for r in rows:
+        if not all(r[c] in BLANK for c in names):
+            _numbers(r, *names)
+
+
+def count_rows(text: str) -> int:
+    return len(_rows(text))
+
+
+def read_count(text: str) -> int:
+    """The answer of a COUNT(*) AS n query."""
+    (row,) = _rows(text, "n")
+    return int(row["n"])
+
+
+def _rows(text: str, *columns: str, source_id: int | None = None) -> list[dict[str, str]]:
+    """The rows of a complete file that is about one star, if `source_id` is given."""
+    try:
+        header, *rows = csv.reader(StringIO(text), strict=True)
+    except (csv.Error, ValueError):
+        header, rows = [], []
+    if not header or not set(columns) <= set(header):
+        raise ValueError(f"not the expected table, it starts with {text[:80]!r}")
+    if not text.endswith("\n") or any(len(r) != len(header) for r in rows):
+        raise ValueError("the table is cut off or has broken rows")
+    found = [dict(zip(header, r)) for r in rows]
+    if source_id is not None and any(r["source_id"] != str(source_id) for r in found):
+        raise ValueError("the table is about another star")
+    return found
+
+
+def _need_rows(rows: list) -> None:
+    if not rows:
+        raise ValueError("the table is empty")
+
+
+def _numbers(row: dict[str, str], *columns: str) -> None:
+    for c in columns:
+        if not math.isfinite(float(row[c] or "nan")):
+            raise ValueError(f"{c} is {row[c]!r}")
+
+
+def _numbers_or_blank(row: dict[str, str], *columns: str) -> None:
+    _numbers(row, *(c for c in columns if row[c] not in BLANK))
