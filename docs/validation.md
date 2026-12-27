@@ -66,5 +66,21 @@ The ten stars of `lesath/tests/fixtures`, fetched fresh with `scripts/live_check
 experiment, and the 30 files of single visits are identical to the saved ones. Each star took 37 to 105 seconds, typically 80,
 with two stars at a time and two requests at once for each. From saved files, all ten together take under a second.
 
-An archive that is down, a web page instead of data, an empty file, a faint star, two possible targets, no neighbours and an
-unknown timing uncertainty are covered by the automatic tests, against a stand-in archive on the same computer.
+An archive that is down, a web page instead of data, an empty or damaged file (new or saved), another star's file,
+a faint star, two possible targets, no neighbours and an unknown timing uncertainty are covered by the automatic tests,
+against a stand-in archive on the same computer.
+
+## Which files Gaia has (2026-12-26)
+
+An empty file counts as "no data" only when Gaia's own tables say so. How far they can be trusted, tried on the archive:
+
+| Stars | Velocity or brightness file |
+| --- | --- |
+| Flagged as having velocities, brighter than Grvs 14 | Never empty: 666 saved files and 24 random stars |
+| The same, but seen double on every visit (`fraction_double_lined` is 1) | Always empty (10 stars): their speeds are in another file |
+| Seen double on most visits, but not all | Never empty (7 stars) |
+| Flagged as having brightness | Never empty (551 saved files) |
+| No row in `all_source_flags` | Always empty (9 stars, all of brightness) |
+
+A file that lost whole visits at its end, but is otherwise intact, cannot be recognised: no Gaia column gives the number of
+visits in a file. Tables do not have this gap, because their rows are counted.
