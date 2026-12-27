@@ -119,14 +119,18 @@ def _position_2015(x: dict) -> tuple[float | None, float | None]:
     The original position is for 2015.5 for nearly all stars. The main one is for the year 2000,
     which puts fast-moving stars up to 25 arcsec off, so it needs the star's drift since then.
     """
-    ra, dec = x.get("RA_orig"), x.get("Dec_orig")
+    ra, dec = x["RA_orig"], x["Dec_orig"]
     if None not in (ra, dec):
         return ra, dec
-    ra, dec, drift_ra, drift_dec = (x.get(c) for c in ("ra", "dec", "pmRA", "pmDEC"))
+    ra, dec, drift_ra, drift_dec = (x[c] for c in ("ra", "dec", "pmRA", "pmDEC"))
     if None in (ra, dec, drift_ra, drift_dec):
         return None, None
     degrees = 15.5 / 3.6e6  # 15.5 years of drift, from milliarcseconds
-    return (ra + drift_ra * degrees / math.cos(math.radians(dec))) % 360, dec + drift_dec * degrees
+    ra = (ra + drift_ra * degrees / math.cos(math.radians(dec))) % 360
+    dec += drift_dec * degrees
+    if abs(dec) > 90:  # over the pole, too rare to work out
+        return None, None
+    return ra, dec
 
 
 class _Session:
@@ -174,13 +178,23 @@ class _Session:
         None when the catalogue does not have all three for the year Gaia saw the star.
         """
 
-        def rows(text: str) -> list[dict]:
-            reply = json.loads(text)
+        def usable(ra, dec, tess_mag) -> tuple[float, float, float]:
+            ra, dec, tess_mag = float(ra), float(dec), float(tess_mag)
+            if not (0 <= ra <= 360 and -90 <= dec <= 90 and math.isfinite(tess_mag)):
+                raise ValueError(f"not a usable place: {ra}, {dec}, {tess_mag}")
+            return ra, dec, tess_mag
+
+        def place(reply: str) -> tuple[float, float, float] | None:
+            reply = json.loads(reply)
             if reply["status"] != "COMPLETE":
                 raise ValueError(f"status {reply['status']}")
             if any(str(x["ID"]) != str(tic_id) for x in reply["data"]):
                 raise ValueError("the reply is about another star")
-            return reply["data"]
+            if not reply["data"]:
+                return None
+            x = reply["data"][0]
+            found = (*_position_2015(x), x["Tmag"])
+            return None if None in found else usable(*found)
 
         def get() -> str:
             query = {
@@ -191,18 +205,14 @@ class _Session:
                     "filters": [{"paramName": "ID", "values": [str(tic_id)]}],
                 },
             }
-            found = rows(self._request(TIC_URL, {"request": json.dumps(query)}, rows)[1])
-            if not found:
-                return ""
-            place = [*_position_2015(found[0]), found[0].get("Tmag")]
-            return "" if None in place else json.dumps({"ID": tic_id, "place": place})
+            found = place(self._request(TIC_URL, {"request": json.dumps(query)}, place)[1])
+            return json.dumps({"ID": tic_id, "place": found}) if found else ""
 
-        def read(text: str) -> tuple[float, float, float]:
-            saved = json.loads(text)
-            ra, dec, tess_mag = map(float, saved["place"])
-            if saved["ID"] != tic_id or not all(map(math.isfinite, (ra, dec, tess_mag))):
-                raise ValueError("not a usable place")
-            return ra, dec, tess_mag
+        def read(saved: str) -> tuple[float, float, float]:
+            saved = json.loads(saved)
+            if saved["ID"] != tic_id:
+                raise ValueError("saved for another star")
+            return usable(*saved["place"])
 
         text = self._saved(f"tic/{tic_id}.json", get, read)
         return read(text) if text else None

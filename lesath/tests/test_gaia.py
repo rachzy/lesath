@@ -486,3 +486,34 @@ def test_an_orbit_without_a_period_is_an_error(archive):
     archive.tables["orbits"] = text.replace(period, "")
     with pytest.raises(ArchiveError):
         run(SWINGING)
+
+
+GOOD_ROW = {"ID": SWINGING, "RA_orig": 111.7, "Dec_orig": -50.3, "Tmag": 10.6}
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        [GOOD_ROW | {"RA_orig": float("nan")}],
+        [GOOD_ROW | {"RA_orig": "east"}],
+        [GOOD_ROW | {"Tmag": [10.6]}],
+        [GOOD_ROW | {"Dec_orig": 123.0}],
+        [GOOD_ROW | {"RA_orig": None, "ra": "x", "dec": 1.0, "pmRA": 1.0, "pmDEC": 1.0}],
+        [{"ID": SWINGING}],
+        [None],
+        {"ID": SWINGING},
+        None,
+    ],
+)
+def test_a_malformed_tic_reply_is_an_error_and_not_saved(archive, tmp_path, data):
+    archive.replies["tic"] = [(200, json.dumps({"status": "COMPLETE", "data": data}))]
+    with pytest.raises(ArchiveError):
+        run(SWINGING, cache_dir=tmp_path)
+    assert archive.count("tic") == gaia.TRIES
+    assert not (tmp_path / "tic").exists()
+
+
+def test_a_star_that_drifts_over_the_pole_is_not_enough_data(archive):
+    tic_without_original_position(archive, dec=89.9999)
+    assert run(SWINGING).candidates[0].answer is Answer.NOT_ENOUGH_DATA
+    assert archive.requests == ["tic"]
