@@ -26,6 +26,7 @@ and "nothing found" is never evidence for a planet.
   fast-moving stars by up to 25 arcsec. It is used only after moving it to 2015.5 by the star's drift.
 - **An archive failure is `ArchiveError`**, never an answer. Every file is checked when downloaded and when read from the
   cache: whole rows, the right star, no missing values. A bad saved file is fetched again.
+  Saved fields carry their position in the name.
 - **Empty is only an answer when Gaia says so.** Tables must have as many rows as `COUNT(*)`. `gaiadr4.all_source_flags`
   says which stars have files; its `has_epoch_rv` is wrong for faint stars and for stars seen double on every visit.
 - **Blind stars stay out** of tests, fixtures and live trials, under any ID (Shaula's `holdout_stars.csv`).

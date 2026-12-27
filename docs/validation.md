@@ -5,7 +5,7 @@ dip instead of 0.15, chosen from the last section below), which never changes a 
 
 ## Same answers as the experiment (2026-12-26)
 
-200 stars whose Gaia speeds and neighbour brightness played no part in setting the limits. Lesath finds each target from
+200 stars with 228 candidates, whose Gaia speeds and neighbour brightness played no part in setting the limits. Lesath finds each target from
 its position and gives the same answer as the experiment on every star and check.
 
 | | Impostor stars (80) | Planet stars (120) |
@@ -84,3 +84,8 @@ An empty file counts as "no data" only when Gaia's own tables say so. How far th
 
 A file that lost whole visits at its end, but is otherwise intact, cannot be recognised: no Gaia column gives the number of
 visits in a file. Tables do not have this gap, because their rows are counted.
+
+In the whole archive, no row of `all_source_flags` has a blank flag and none of the 5.9 million orbits lacks a period, so
+either is treated as damage. Many orbits have no amplitude, which the orbit check needs, so those are left out.
+
+Distances on the sky are wrong within a few arcminutes of a pole (56.55 arcsec instead of 36 in one made-up case across it).
