@@ -3,6 +3,7 @@
 import csv
 import math
 from io import StringIO
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -111,6 +112,38 @@ def check_brightness(text: str, source_id: int) -> None:
     for r in rows:
         if not all(r[c] in BLANK for c in names):
             _numbers(r, *names)
+
+
+class Files(NamedTuple):
+    """Which files of single visits the archive has for a star."""
+
+    velocities: bool
+    brightness: bool
+
+
+def read_flags(text: str, ids: list[int]) -> dict[int, Files]:
+    """The files of each star in `ids`; ValueError if any star is missing.
+
+    Checked on the archive, 2026-12-26: a star without flags has no files. The velocity flag is only
+    right for stars bright enough to have speeds. It is also set for stars seen double on every
+    visit, whose speeds are in another file.
+    """
+    names = ("has_epoch_rv", "has_epoch_photometry")
+    rows = _rows(text, "source_id", *names, "fraction_double_lined")
+    if sorted(r["source_id"] for r in rows) != sorted(map(str, ids)):
+        raise ValueError("the flags are not those of the stars asked for")
+    out = {}
+    for r in rows:
+        velocities, brightness = (r[c].lower() for c in names)
+        if {velocities, brightness} - {"true", "false", ""}:
+            raise ValueError(f"unknown flags {velocities!r} and {brightness!r}")
+        _numbers_or_blank(r, "fraction_double_lined")
+        double = r["fraction_double_lined"]
+        always_double = double not in BLANK and float(double) == 1
+        out[int(r["source_id"])] = Files(
+            velocities == "true" and not always_double, brightness == "true"
+        )
+    return out
 
 
 def count_rows(text: str) -> int:

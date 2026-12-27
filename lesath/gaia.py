@@ -30,6 +30,7 @@ from lesath.tables import (
     read_brightness,
     read_count,
     read_field,
+    read_flags,
     read_orbits,
     read_velocities,
 )
@@ -81,12 +82,19 @@ def fetch(
             return StarData(star, None, problem)
 
         near = neighbours_of(target, ra, dec, field)
+        bright = target.grvs_mag <= rules.MAX_VELOCITY_GRVS
+        suspects = [n.source_id for n in near if _could_fake_any(n, candidates)]
         jobs = {"orbits": s.start(s.orbits, target.source_id)}
-        if target.grvs_mag <= rules.MAX_VELOCITY_GRVS:
+        available = {}
+        if bright or suspects:
+            ids = [target.source_id, *(n.source_id for n in near)]
+            flags = s.wait({"f": s.start(s.flags, ids)}, "Asking which files Gaia has")["f"]
+            available = read_flags(flags, ids)
+        if bright and available[target.source_id].velocities:
             jobs["velocities"] = s.start(s.velocities, target.source_id)
-        for n in near:
-            if _could_fake_any(n, candidates):
-                jobs[n.source_id] = s.start(s.brightness, n.source_id)
+        for i in suspects:
+            if available[i].brightness:
+                jobs[i] = s.start(s.brightness, i)
         got = s.wait(jobs, "Downloading Gaia files")
 
     return StarData(
@@ -203,6 +211,26 @@ class _Session:
             lambda text: check_orbits(text, source_id),
         )
 
+    def flags(self, ids: list[int]) -> str:
+        """Which files of single visits the archive has for these stars, the target first.
+
+        The two flags are not in gaia_source, and a star may have no row in all_source_flags. The
+        join gives every star a row here, so a missing one means a damaged reply.
+        """
+        query = (
+            "SELECT g.source_id,f.has_epoch_rv,f.has_epoch_photometry,g.fraction_double_lined"
+            " FROM gaiadr4.gaia_source AS g"
+            " LEFT JOIN gaiadr4.all_source_flags AS f ON f.source_id=g.source_id"
+            f" WHERE g.source_id IN ({','.join(map(str, ids))})"
+        )
+
+        def check(text: str) -> None:
+            read_flags(text, ids)
+
+        return self._saved(
+            f"gaia-dr4/flags/{ids[0]}.csv", lambda: self._result(self._job(query), check), check
+        )
+
     def velocities(self, source_id: int) -> str:
         return self._file("velocities", "EPOCH_PARAMETERS_RVS_SINGLE", check_velocities, source_id)
 
@@ -214,7 +242,7 @@ class _Session:
     def _file(
         self, kind: str, archive_name: str, check: Callable[[str, int], None], source_id: int
     ) -> str:
-        """The archive's file of single visits for one star; empty when it has none."""
+        """The archive's file of single visits for a star that has one, so empty is a failure."""
         form = {
             "RETRIEVAL_TYPE": archive_name,
             "ID": source_id,
@@ -222,22 +250,15 @@ class _Session:
             "RELEASE": "Gaia DR4",
             "FORMAT": "csv",
         }
+        url = f"{FILES_URL}?{urlencode(form)}"
 
-        def check_unless_empty(text: str) -> None:
-            if text.strip():
-                check(text, source_id)
-
-        def get() -> str:
-            url = f"{FILES_URL}?{urlencode(form)}"
-            # An empty reply normally means "no data", but ask twice in case it was a hiccup.
-            for _ in range(2):
-                text = self._request(url, None, check_unless_empty)[1]
-                if text.strip():
-                    break
-            return text
+        def complete(text: str) -> None:
+            check(text, source_id)
 
         return self._saved(
-            f"gaia-dr4/{kind}/{source_id}.csv", get, lambda text: check(text, source_id)
+            f"gaia-dr4/{kind}/{source_id}.csv",
+            lambda: self._request(url, None, complete)[1],
+            complete,
         )
 
     def _counted_table(
@@ -322,7 +343,7 @@ class _Session:
         raise ArchiveError(f"no usable reply after {TRIES} tries ({problem})")
 
     def _saved(self, name: str, get: Callable[[], str], check: Callable[[str], object]) -> str:
-        """The saved reply if it passes `check`, or a new one. Empty replies are never saved."""
+        """The saved reply if it passes `check`, or a new one, saved unless it is empty."""
         text = self._load(name, check)
         if text is None:
             text = get()

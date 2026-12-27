@@ -95,13 +95,67 @@ def test_a_refused_request_is_not_repeated(archive):
     assert archive.count("field") == 1
 
 
-def test_an_empty_file_is_asked_twice_and_means_no_data(archive, tmp_path):
-    archive.replies["velocities"] = [(200, "")]
-    r = run(SWINGING, cache_dir=tmp_path).candidates[0]
+VELOCITY_HEADER = (HERE / "velocities/5505717481529404416.csv").read_text().splitlines()[0] + "\n"
+FLAGS = "source_id,has_epoch_rv,has_epoch_photometry,fraction_double_lined\n"
+SWINGING_ID = 5505717481529404416
+
+
+def flags(target, neighbours="true,true,"):
+    """What the flag table holds when every neighbour has the same flags."""
+    rows = {SWINGING_ID: target}
+    return lambda ids: FLAGS + "".join(f"{i},{rows.get(int(i), neighbours)}\n" for i in ids)
+
+
+@pytest.mark.parametrize("empty", ["", " \n", VELOCITY_HEADER], ids=["nothing", "space", "header"])
+@pytest.mark.parametrize("kind", ["velocities", "brightness"])
+def test_an_empty_file_that_gaia_says_it_has_is_an_error(archive, tmp_path, kind, empty):
+    archive.replies[kind] = [(200, empty)]
+    with pytest.raises(ArchiveError):
+        run(SWINGING, cache_dir=tmp_path)
+    archive.replies.clear()
+    assert run(SWINGING, cache_dir=tmp_path).candidates[0].answer is Answer.WARNING
+
+
+@pytest.mark.parametrize(
+    "target",
+    ["false,true,0.0", ",,", "true,true,1.0"],
+    ids=["no velocities", "not in the flag table", "only double-lined visits"],
+)
+def test_velocities_gaia_does_not_have_are_not_downloaded(archive, target):
+    archive.flags = flags(target)
+    r = run(SWINGING).candidates[0]
+    assert archive.count("velocities") == 0
     assert r.swing.answer is Answer.NOT_ENOUGH_DATA
-    assert archive.count("velocities") == 2
-    run(SWINGING, cache_dir=tmp_path)
-    assert archive.count("velocities") == 4  # an empty reply is never kept
+    assert "no speeds" in r.swing.reason
+
+
+@pytest.mark.parametrize("neighbour", ["true,false,", ",,"])
+def test_brightness_gaia_does_not_have_is_not_downloaded(archive, neighbour):
+    archive.flags = flags("true,true,0.0", neighbour)
+    r = run(SWINGING).candidates[0]
+    assert archive.count("brightness") == 0
+    assert r.neighbour.answer is Answer.NOT_ENOUGH_DATA
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        FLAGS,
+        FLAGS + f"{SWINGING_ID},true,true,0.0\n",
+        FLAGS + "1111111111111111111,true,true,0.0\n",
+        "",
+    ],
+    ids=["no rows", "a star missing", "another star", "nothing"],
+)
+def test_incomplete_flags_are_an_error_new_and_saved(archive, tmp_path, bad):
+    want = run(SWINGING, cache_dir=tmp_path)
+    (saved,) = saved_files(tmp_path, "flags")
+    saved.write_text(bad)
+    archive.replies["flags"] = [(200, bad)]
+    with pytest.raises(ArchiveError):
+        run(SWINGING, cache_dir=tmp_path)
+    archive.replies.clear()
+    assert run(SWINGING, cache_dir=tmp_path) == want
 
 
 def test_an_empty_table_is_an_error(archive):

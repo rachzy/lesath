@@ -22,6 +22,7 @@ class FakeArchive:
     def __init__(self):
         self.replies: dict[str, list[tuple[int, str]]] = {}
         self.tables: dict[str, str] = {}
+        self.flags = all_files_exist  # from a list of star ids to the flag table
         self.requests: list[str] = []  # the kind of each request
         self.sent: list[str] = []  # everything the client sent, headers included
         self.gate = threading.Event()  # clear it to make file downloads hang
@@ -66,9 +67,7 @@ class FakeArchive:
         """The kind of a table query and its honest result."""
         ids = re.findall(r"\d{19}", query)
         if "all_source_flags" in query:
-            rows = "".join(f"{i},true,true,0.0\n" for i in ids)
-            header = "source_id,has_epoch_rv,has_epoch_photometry,fraction_double_lined\n"
-            return "flags", self.tables.get("flags", header + rows)
+            return "flags", self.flags(ids)
         kind = "orbits" if "nss_two_body_orbit" in query else "field"
         text = self.tables.get(kind, (HERE / f"{kind}.csv").read_text())
         if kind == "orbits":
@@ -116,6 +115,11 @@ class FakeArchive:
             handler.wfile.write(data)
         except OSError:
             pass  # the client gave up
+
+
+def all_files_exist(ids: list[str]) -> str:
+    header = "source_id,has_epoch_rv,has_epoch_photometry,fraction_double_lined\n"
+    return header + "".join(f"{i},true,true,0.0\n" for i in ids)
 
 
 def _tic(star: str) -> list[dict]:
