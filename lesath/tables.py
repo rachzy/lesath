@@ -88,8 +88,10 @@ def check_field(text: str, ra: float, dec: float, arcsec: float) -> None:
 
 
 def check_orbits(text: str, source_id: int) -> None:
+    """Every orbit in the archive has a period (counted 2026-12-26), but many have no amplitude."""
     for r in _rows(text, "source_id", "period", "semi_amplitude_primary", source_id=source_id):
-        _numbers_or_blank(r, "period", "semi_amplitude_primary")
+        _numbers(r, "period")
+        _numbers_or_blank(r, "semi_amplitude_primary")
 
 
 def check_velocities(text: str, source_id: int) -> None:
@@ -168,7 +170,7 @@ def _rows(text: str, *columns: str, source_id: int | None = None) -> list[dict[s
         header, *rows = csv.reader(StringIO(text), strict=True)
     except (csv.Error, ValueError):
         header, rows = [], []
-    if not header or not set(columns) <= set(header):
+    if not set(columns) <= set(header) or not header or len(set(header)) != len(header):
         raise ValueError(f"not the expected table, it starts with {text[:80]!r}")
     if not text.endswith("\n") or any(len(r) != len(header) for r in rows):
         raise ValueError("the table is cut off or has broken rows")

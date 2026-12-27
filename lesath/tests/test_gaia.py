@@ -477,3 +477,12 @@ def test_saved_flags_in_the_old_format_are_fetched_again(archive, tmp_path):
     old = pd.read_csv(saved, dtype=str).drop(columns="flagged_id")
     saved.write_text(old.assign(has_epoch_rv="").to_csv(index=False))
     assert run(SWINGING, cache_dir=tmp_path) == want
+
+
+def test_an_orbit_without_a_period_is_an_error(archive):
+    text = archive.tables["orbits"] = (HERE / "orbits.csv").read_text()
+    period = orbits_of(SWINGING_ID).splitlines()[-1].split(",")[2]
+    assert period in text
+    archive.tables["orbits"] = text.replace(period, "")
+    with pytest.raises(ArchiveError):
+        run(SWINGING)

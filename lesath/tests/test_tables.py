@@ -110,3 +110,9 @@ def test_files_without_visits_are_refused():
             check_velocities(text, BIG_ID)
     with pytest.raises(ValueError):
         check_brightness(rows(FLUX), BIG_ID)
+
+
+def test_a_column_that_appears_twice_is_refused():
+    text = rows(FLUX + ",g_flux", f"{BIG_ID},1,2,3,4")
+    with pytest.raises(ValueError):
+        check_brightness(text, BIG_ID)
